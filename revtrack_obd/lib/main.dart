@@ -14,6 +14,7 @@ import 'releves.dart';
 import 'retours.dart';
 import 'theme.dart';
 import 'sons.dart';
+import 'bluetooth/bluetooth_service.dart';
 
 part 'demarrage.dart';
 part 'stockage.dart';
@@ -37,7 +38,11 @@ class _RevTrackState extends State<RevTrack> {
     theme: themeRevTrack(Brightness.light, accent: etat.accent),
     darkTheme: themeRevTrack(Brightness.dark, accent: etat.accent),
     themeMode: etat.mode,
-    home: Tableau(etat: etat, stockage: widget.stockage, actualiser: () => setState(() {})),
+    home: Tableau(
+      etat: etat,
+      stockage: widget.stockage,
+      actualiser: () => setState(() {}),
+    ),
   );
 }
 
@@ -45,7 +50,12 @@ class Tableau extends StatefulWidget {
   final EtatLocal etat;
   final Stockage? stockage;
   final VoidCallback actualiser;
-  const Tableau({super.key, required this.etat, required this.stockage, required this.actualiser});
+  const Tableau({
+    super.key,
+    required this.etat,
+    required this.stockage,
+    required this.actualiser,
+  });
 
   @override
   State<Tableau> createState() => _TableauState();
@@ -96,6 +106,9 @@ class _TableauState extends State<Tableau> {
   bool lie = false;
   late final Timer timer;
 
+  final serviceBluetooth = BluetoothService();
+  bool verificationEnCours = false;
+
   @override
   void initState() {
     super.initState();
@@ -133,7 +146,9 @@ class _TableauState extends State<Tableau> {
           simulation: tele.simulation,
           enregistrement: carnet.cours != null,
           estArrete: () =>
-              tele.arret && tele.valeurs[Mesure.vitesse] == 0 && tele.valeurs[Mesure.regime] == 0,
+              tele.arret &&
+              tele.valeurs[Mesure.vitesse] == 0 &&
+              tele.valeurs[Mesure.regime] == 0,
           stationner: stationner,
         ),
       ),
@@ -141,25 +156,58 @@ class _TableauState extends State<Tableau> {
     if (mounted) setState(() {});
   }
 
-  void connecter() {
+  Future<String> verifierBoitier() async {
+    if (!await serviceBluetooth.estDisponible()) {
+      return 'Bluetooth non disponible sur cet appareil.';
+    }
+    if (!await serviceBluetooth.demanderAutorisation()) {
+      return 'Autorisation Bluetooth refusée.';
+    }
+    if (!await serviceBluetooth.estActive()) {
+      return 'Active le Bluetooth de ton téléphone.';
+    }
+    final appareils = await serviceBluetooth.appareilsAssocies();
+    final vgateTrouve = appareils.any(
+      (appareil) => appareil.name?.trim().toLowerCase() == 'android-vlink',
+    );
+    if (vgateTrouve) {
+      return 'Vgate iCar Pro trouvé parmi les appareils associés !';
+    }
+    return 'Boîtier Android-Vlink introuvable.';
+  }
+
+  Future<void> connecter() async {
+    if (verificationEnCours) return;
+
+    String message;
+
     if (tele.simulation) {
       setState(() {
         lie = !lie;
         moteur.invalider();
       });
+
+      message = lie
+          ? 'Vgate · connexion simulée uniquement.'
+          : 'Liaison simulée coupée.';
+    } else {
+      verificationEnCours = true;
+
+      try {
+        message = await verifierBoitier();
+      } catch (erreur) {
+        message = 'Erreur Bluetooth : $erreur';
+      } finally {
+        verificationEnCours = false;
+      }
     }
+
+    if (!mounted) return;
+
     ScaffoldMessenger.of(context)
       ..hideCurrentSnackBar()
       ..showSnackBar(
-        SnackBar(
-          content: Text(
-            !tele.simulation
-                ? 'Bluetooth indisponible dans cet atelier.'
-                : lie
-                ? 'Vgate · connexion simulée uniquement.'
-                : 'Liaison simulée coupée.',
-          ),
-        ),
+        SnackBar(content: Text(message), duration: const Duration(seconds: 4)),
       );
   }
 
@@ -168,8 +216,12 @@ class _TableauState extends State<Tableau> {
         ? const Color(0xFFFFB665)
         : const Color(0xFFAB5500);
     final voyant = tele.simulation && moteur.voyant;
-    Widget action(String nom, IconData icone, Color couleur, VoidCallback? clic) =>
-        MediaQuery.sizeOf(context).width < 320
+    Widget action(
+      String nom,
+      IconData icone,
+      Color couleur,
+      VoidCallback? clic,
+    ) => MediaQuery.sizeOf(context).width < 320
         ? IconButton(
             tooltip: nom,
             icon: Icon(icone, color: couleur, size: 18),
@@ -182,9 +234,14 @@ class _TableauState extends State<Tableau> {
         : TextButton.icon(
             style: TextButton.styleFrom(
               foregroundColor: couleur,
-              backgroundColor: Color.alphaBlend(couleur.withAlpha(25), p.surface),
+              backgroundColor: Color.alphaBlend(
+                couleur.withAlpha(25),
+                p.surface,
+              ),
               padding: EdgeInsets.symmetric(horizontal: compact ? 6 : 10),
-              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
               minimumSize: const Size(44, 44),
               textStyle: TextStyle(
                 fontFamily: 'Roboto',
@@ -233,14 +290,20 @@ class _TableauState extends State<Tableau> {
                         children: [
                           Text(
                             profil.nom,
-                            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+                            style: const TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 16,
+                            ),
                           ),
                           Text(
                             [
                               if (profil.annee.isNotEmpty) profil.annee,
                               tele.simulation ? 'Simulation' : 'Hors ligne',
                             ].join(' · '),
-                            style: TextStyle(color: p.onSurfaceVariant, fontSize: 12),
+                            style: TextStyle(
+                              color: p.onSurfaceVariant,
+                              fontSize: 12,
+                            ),
                           ),
                         ],
                       ),
@@ -260,7 +323,12 @@ class _TableauState extends State<Tableau> {
         ),
         if (voyant) ...[
           const SizedBox(width: 5),
-          action('Moteur', Icons.warning_amber_rounded, orange, ouvrirDiagnostic),
+          action(
+            'Moteur',
+            Icons.warning_amber_rounded,
+            orange,
+            ouvrirDiagnostic,
+          ),
         ],
       ],
     );
@@ -278,12 +346,17 @@ class _TableauState extends State<Tableau> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text('Choisir un véhicule', style: Theme.of(context).textTheme.titleLarge),
+              Text(
+                'Choisir un véhicule',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
               for (final v in garage.keys)
                 ListTile(
                   leading: const Icon(Icons.directions_car_outlined),
                   title: Text(v.nom),
-                  subtitle: Text('${v.detail} · ${v.mesures.length} mesures simulées'),
+                  subtitle: Text(
+                    '${v.detail} · ${v.mesures.length} mesures simulées',
+                  ),
                   selected: v == profil,
                   trailing: v == profil ? const Icon(Icons.check) : null,
                   onTap: () => Navigator.pop(context, v),
@@ -291,13 +364,16 @@ class _TableauState extends State<Tableau> {
               ListTile(
                 leading: const Icon(Icons.add_circle_outline),
                 title: const Text('Ajouter un véhicule'),
-                subtitle: const Text('Profil de simulation enregistré sur cet appareil'),
+                subtitle: const Text(
+                  'Profil de simulation enregistré sur cet appareil',
+                ),
                 onTap: () async {
                   final nouveau = await showDialog<Profil>(
                     context: context,
                     builder: (_) => NouveauVehicule(garage.keys),
                   );
-                  if (context.mounted && nouveau != null) Navigator.pop(context, nouveau);
+                  if (context.mounted && nouveau != null)
+                    Navigator.pop(context, nouveau);
                 },
               ),
               const Padding(
@@ -311,7 +387,8 @@ class _TableauState extends State<Tableau> {
         ),
       ),
     );
-    if (!mounted || choix == null || choix == profil || carnet.cours != null) return;
+    if (!mounted || choix == null || choix == profil || carnet.cours != null)
+      return;
     setState(() {
       moteur.invalider();
       garage.putIfAbsent(choix, () => Garage(choix));
@@ -388,7 +465,9 @@ class _TableauState extends State<Tableau> {
           if (tele.simulation)
             ListeProfil(profil, key: ObjectKey(profil))
           else
-            const ListTile(title: Text('Aucune lecture du calculateur disponible.')),
+            const ListTile(
+              title: Text('Aucune lecture du calculateur disponible.'),
+            ),
         ],
       ),
     ],
@@ -427,9 +506,7 @@ class _TableauState extends State<Tableau> {
         contentPadding: EdgeInsets.zero,
         title: const Text('Simulation des données'),
         subtitle: Text(
-          carnet.cours != null
-              ? 'Arrête le relevé pour changer de source.'
-              : 'Les valeurs sont fictives. Bluetooth indisponible dans cet atelier.',
+          carnet.cours != null ? 'Arrête le relevé pour changer de source.' : 'Génère des données fictives pour tester les affichages sans véhicule.',
         ),
         value: tele.simulation,
         onChanged: carnet.cours != null
@@ -449,15 +526,19 @@ class _TableauState extends State<Tableau> {
         title: const Text('Historique des mises à jour'),
         subtitle: const Text('RevTrack OBD · $versionAtelier'),
         trailing: const Icon(Icons.chevron_right),
-        onTap: () =>
-            Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const Journal())),
+        onTap: () => Navigator.push(
+          context,
+          MaterialPageRoute<void>(builder: (_) => const Journal()),
+        ),
       ),
       ListTile(
         contentPadding: EdgeInsets.zero,
         leading: const Icon(Icons.chat_bubble_outline),
         title: const Text('Faire un retour'),
         subtitle: Text(
-          brouillon.message.trim().isEmpty ? 'Suggestion, bug ou avis' : 'Reprendre le brouillon',
+          brouillon.message.trim().isEmpty
+              ? 'Suggestion, bug ou avis'
+              : 'Reprendre le brouillon',
         ),
         trailing: const Icon(Icons.chevron_right),
         onTap: () async {
@@ -495,14 +576,23 @@ class _TableauState extends State<Tableau> {
     return Scaffold(
       body: SafeArea(
         child: Padding(
-          padding: EdgeInsets.fromLTRB(compact ? 10 : 16, 5, compact ? 10 : 16, 4),
+          padding: EdgeInsets.fromLTRB(
+            compact ? 10 : 16,
+            5,
+            compact ? 10 : 16,
+            4,
+          ),
           child: Column(
             children: [
               entete(p, compact),
               if (tele.arret && onglet == 0)
                 TextButton(
-                  onPressed: carnet.cours == null ? () => setState(() => stationner(false)) : null,
-                  child: const Text('Moteur coupé · Reprendre la route simulée'),
+                  onPressed: carnet.cours == null
+                      ? () => setState(() => stationner(false))
+                      : null,
+                  child: const Text(
+                    'Moteur coupé · Reprendre la route simulée',
+                  ),
                 ),
               const SizedBox(height: 5),
               Expanded(child: corps),
@@ -537,16 +627,27 @@ class _TableauState extends State<Tableau> {
                                 Icons.tune,
                               ][i],
                               size: 20,
-                              color: onglet == i ? p.primary : p.onSurfaceVariant,
+                              color: onglet == i
+                                  ? p.primary
+                                  : p.onSurfaceVariant,
                             ),
                             const SizedBox(height: 4),
                             FittedBox(
                               fit: BoxFit.scaleDown,
                               child: Text(
-                                const ['Affichage', 'Relevés', 'Véhicule', 'Réglages'][i],
+                                const [
+                                  'Affichage',
+                                  'Relevés',
+                                  'Véhicule',
+                                  'Réglages',
+                                ][i],
                                 style: TextStyle(
-                                  color: onglet == i ? p.primary : p.onSurfaceVariant,
-                                  fontWeight: onglet == i ? FontWeight.w700 : FontWeight.w500,
+                                  color: onglet == i
+                                      ? p.primary
+                                      : p.onSurfaceVariant,
+                                  fontWeight: onglet == i
+                                      ? FontWeight.w700
+                                      : FontWeight.w500,
                                   fontSize: 12,
                                 ),
                               ),
