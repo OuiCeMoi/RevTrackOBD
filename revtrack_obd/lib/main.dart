@@ -372,8 +372,9 @@ class _TableauState extends State<Tableau> {
                     context: context,
                     builder: (_) => NouveauVehicule(garage.keys),
                   );
-                  if (context.mounted && nouveau != null)
+                  if (context.mounted && nouveau != null){
                     Navigator.pop(context, nouveau);
+                  }
                 },
               ),
               const Padding(
@@ -387,8 +388,9 @@ class _TableauState extends State<Tableau> {
         ),
       ),
     );
-    if (!mounted || choix == null || choix == profil || carnet.cours != null)
+    if (!mounted || choix == null || choix == profil || carnet.cours != null){
       return;
+    }
     setState(() {
       moteur.invalider();
       garage.putIfAbsent(choix, () => Garage(choix));
